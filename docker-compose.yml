@@ -1,0 +1,79 @@
+name: dp-800
+
+services:
+  sqlserver:
+    image: sql-server-2025-express
+    build:
+      context: .
+      dockerfile: sqlserver.Dockerfile
+    container_name: sql-server
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Express
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+    ports:
+      - "1433:1433"
+    networks:
+      - default
+    volumes:
+      - sql-server-data:/var/opt/mssql
+
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    restart: unless-stopped
+    gpus: all
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11435
+    network_mode: "service:sqlserver"
+    volumes:
+      - ollama-data:/root/.ollama
+    depends_on:
+      - sqlserver
+
+  ollama-models:
+    image: ollama/ollama
+    container_name: ollama-models
+    restart: "no"
+    network_mode: "service:sqlserver"
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11435
+      OLLAMA_MODELS: ${OLLAMA_MODELS:-nomic-embed-text gemma3:1b}
+    volumes:
+      - ollama-data:/root/.ollama
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        until ollama list >/dev/null 2>&1; do
+          echo "Waiting for Ollama..."
+          sleep 2
+        done
+        for model in $$OLLAMA_MODELS; do
+          echo "Pulling Ollama model: $$model"
+          ollama pull "$$model"
+        done
+    depends_on:
+      - ollama
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: nginx
+    restart: unless-stopped
+    network_mode: "service:sqlserver"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - ollama
+
+networks:
+  default:
+    name: dp-800-network
+
+volumes:
+  ollama-data:
+    name: dp-800-ollama-data
+  sql-server-data:
+    name: dp-800-sql-server-data
